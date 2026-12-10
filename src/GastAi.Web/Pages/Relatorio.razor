@@ -45,6 +45,26 @@ else if (relatorio is not null)
         </div>
     </div>
 
+    <div class="card no-print">
+        <strong>Análise com IA</strong>
+        @if (analise is not null)
+        {
+            <p class="analise-texto">@analise.Texto</p>
+            <p class="analise-nota">Gerada às @analise.GeradaEm.ToLocalTime().ToString("HH:mm") por IA (Gemini). Confira os números antes de decidir algo.</p>
+        }
+        else if (!gerandoAnalise)
+        {
+            <p class="analise-nota">Um resumo em palavras do que mais pesou no mês, o que mudou e o que dá para ajustar.</p>
+        }
+        @if (erroAnalise is not null)
+        {
+            <p class="alert-error">@erroAnalise</p>
+        }
+        <button type="button" class="btn-link" disabled="@gerandoAnalise" @onclick="GerarAnaliseAsync">
+            @(gerandoAnalise ? "Analisando..." : analise is null ? "Analisar este mês" : "Analisar de novo")
+        </button>
+    </div>
+
     @if (relatorio.ComparacaoMesAnterior.ExisteDadosMesAnterior)
     {
         <div class="card">
@@ -266,6 +286,9 @@ else if (relatorio is not null)
     private bool carregando;
     private string? mensagemErro;
     private int? categoriaExpandida;
+    private AnaliseFinanceiraDto? analise;
+    private string? erroAnalise;
+    private bool gerandoAnalise;
 
     private static readonly string[] Paleta =
         ["#F97316", "#3B82F6", "#8B5CF6", "#EC4899", "#EF4444", "#22C55E", "#14B8A6", "#EAB308", "#6B7280"];
@@ -282,6 +305,8 @@ else if (relatorio is not null)
     {
         carregando = true;
         mensagemErro = null;
+        analise = null;
+        erroAnalise = null;
         try
         {
             relatorio = await Api.GetRelatorioMensalAsync(ano, mes);
@@ -296,6 +321,24 @@ else if (relatorio is not null)
         finally
         {
             carregando = false;
+        }
+    }
+
+    private async Task GerarAnaliseAsync()
+    {
+        gerandoAnalise = true;
+        erroAnalise = null;
+        try
+        {
+            analise = await Api.GerarAnaliseAsync(ano, mes);
+        }
+        catch (ApiException ex)
+        {
+            erroAnalise = ex.Message;
+        }
+        finally
+        {
+            gerandoAnalise = false;
         }
     }
 

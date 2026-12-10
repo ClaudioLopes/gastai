@@ -795,6 +795,18 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     text-decoration: none;
 }
 
+.analise-texto {
+    white-space: pre-line;
+    margin: 0.6rem 0;
+    line-height: 1.45;
+}
+
+.analise-nota {
+    font-size: 0.78rem;
+    color: var(--color-muted);
+    margin: 0.4rem 0 0.6rem;
+}
+
 /* Impressão / "Salvar como PDF": fundo claro, sem navegação nem botões. */
 @media print {
     :root {

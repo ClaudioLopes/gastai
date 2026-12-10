@@ -16,6 +16,14 @@ public class ApiExceptionFilter : IExceptionFilter
                 context.ExceptionHandled = true;
                 break;
 
+            case AnaliseIndisponivelException indisponivel:
+                context.Result = new ObjectResult(new ProblemDetails { Title = indisponivel.Message, Status = 503 })
+                {
+                    StatusCode = StatusCodes.Status503ServiceUnavailable,
+                };
+                context.ExceptionHandled = true;
+                break;
+
             case DomainException domain:
                 context.Result = new BadRequestObjectResult(new ProblemDetails { Title = domain.Message, Status = 400 });
                 context.ExceptionHandled = true;

@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using GastAi.Contracts.Auth;
 using GastAi.Contracts.Categorias;
+using GastAi.Contracts.Insights;
 using GastAi.Contracts.Lancamentos;
 using GastAi.Contracts.Orcamentos;
 using GastAi.Contracts.Relatorios;
@@ -91,6 +92,13 @@ public class ApiClient(HttpClient http, ArmazenamentoLocal armazenamento)
 
     public async Task<List<EvolucaoMensalDto>> GetEvolucaoAsync(int ano, int mes, int meses)
         => await http.GetFromJsonAsync<List<EvolucaoMensalDto>>($"api/relatorios/evolucao?ano={ano}&mes={mes}&meses={meses}") ?? [];
+
+    public async Task<AnaliseFinanceiraDto?> GerarAnaliseAsync(int ano, int mes)
+    {
+        var response = await http.PostAsync($"api/insights/analise?ano={ano}&mes={mes}", content: null);
+        await ThrowIfFailedAsync(response);
+        return await response.Content.ReadFromJsonAsync<AnaliseFinanceiraDto>();
+    }
 
     public async Task<List<SugestaoLimiteDto>> GetSugestoesLimiteAsync(int ano, int mes)
         => await http.GetFromJsonAsync<List<SugestaoLimiteDto>>($"api/orcamentos/sugestoes?ano={ano}&mes={mes}") ?? [];

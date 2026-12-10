@@ -1,4 +1,5 @@
 using GastAi.Application.Categorias;
+using GastAi.Application.Insights;
 using GastAi.Application.Lancamentos;
 using GastAi.Application.Orcamentos;
 using GastAi.Application.Relatorios;
@@ -19,6 +20,9 @@ public static class DependencyInjection
         services.AddScoped<IGastosRecorrentesService, GastosRecorrentesService>();
         services.AddScoped<IEvolucaoService, EvolucaoService>();
         services.AddScoped<IOrcamentoService, OrcamentoService>();
+
+        services.AddSingleton<CacheDeAnalises>();
+        services.AddScoped<IAnaliseFinanceiraService, AnaliseFinanceiraService>();
 
         return services;
     }
