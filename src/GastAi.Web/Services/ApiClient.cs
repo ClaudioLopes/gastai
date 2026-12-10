@@ -10,14 +10,21 @@ namespace GastAi.Web.Services;
 
 file record ProblemDetailsLike(string? Title, int? Status);
 
-public class ApiClient(HttpClient http)
+public class ApiClient(HttpClient http, ArmazenamentoLocal armazenamento)
 {
     public Task LoginAsync(string email, string password)
         => SendJsonAsync(HttpMethod.Post, "api/auth/login", new LoginRequest(email, password));
 
-    public Task LogoutAsync()
-        => SendAsync(HttpMethod.Post, "api/auth/logout");
+    public async Task LogoutAsync()
+    {
+        await SendAsync(HttpMethod.Post, "api/auth/logout");
+        await armazenamento.RemoverAsync(ChaveUsuarioConhecido);
+    }
 
+    /// <summary>
+    /// Categorias de uma lista fechada (só ativas, por tipo) ficam em cache no aparelho: sem internet,
+    /// é com elas que a tela de lançamento ainda consegue montar o formulário.
+    /// </summary>
     public async Task<List<CategoriaDto>> GetCategoriasAsync(TipoLancamento? tipo = null, bool incluirInativas = false)
     {
         var query = new List<string>();
@@ -25,8 +32,29 @@ public class ApiClient(HttpClient http)
         if (incluirInativas) query.Add("incluirInativas=true");
         var queryString = query.Count > 0 ? "?" + string.Join("&", query) : string.Empty;
 
-        return await http.GetFromJsonAsync<List<CategoriaDto>>($"api/categorias{queryString}") ?? [];
+        var chaveCache = $"cache-categorias-{tipo?.ToString() ?? "todas"}";
+
+        try
+        {
+            var categorias = await http.GetFromJsonAsync<List<CategoriaDto>>($"api/categorias{queryString}") ?? [];
+
+            if (!incluirInativas)
+                await armazenamento.GravarJsonAsync(chaveCache, categorias);
+
+            return categorias;
+        }
+        catch (SemConexaoException) when (!incluirInativas)
+        {
+            var emCache = await armazenamento.LerJsonAsync<List<CategoriaDto>>(chaveCache);
+            if (emCache is null)
+                throw;
+
+            return emCache;
+        }
     }
+
+    /// <summary>Chave do localStorage com o e-mail do último login, usada para abrir o app offline.</summary>
+    public const string ChaveUsuarioConhecido = "usuario-conhecido";
 
     public Task<CategoriaDto?> CriarCategoriaAsync(CriarCategoriaRequest request)
         => PostAsync<CriarCategoriaRequest, CategoriaDto>("api/categorias", request);
@@ -60,6 +88,12 @@ public class ApiClient(HttpClient http)
 
     public async Task<List<GastoRecorrenteDto>> GetGastosRecorrentesAsync(int ano, int mes)
         => await http.GetFromJsonAsync<List<GastoRecorrenteDto>>($"api/relatorios/recorrentes?ano={ano}&mes={mes}") ?? [];
+
+    public async Task<List<EvolucaoMensalDto>> GetEvolucaoAsync(int ano, int mes, int meses)
+        => await http.GetFromJsonAsync<List<EvolucaoMensalDto>>($"api/relatorios/evolucao?ano={ano}&mes={mes}&meses={meses}") ?? [];
+
+    public async Task<List<SugestaoLimiteDto>> GetSugestoesLimiteAsync(int ano, int mes)
+        => await http.GetFromJsonAsync<List<SugestaoLimiteDto>>($"api/orcamentos/sugestoes?ano={ano}&mes={mes}") ?? [];
 
     public async Task<List<OrcamentoMensalDto>> GetOrcamentosAsync(int ano, int mes)
         => await http.GetFromJsonAsync<List<OrcamentoMensalDto>>($"api/orcamentos?ano={ano}&mes={mes}") ?? [];
@@ -102,7 +136,16 @@ public class ApiClient(HttpClient http)
         if (response.IsSuccessStatusCode)
             return;
 
-        var problem = await response.Content.ReadFromJsonAsync<ProblemDetailsLike>();
-        throw new ApiException(problem?.Title ?? $"Erro inesperado ({(int)response.StatusCode}).");
+        ProblemDetailsLike? problem = null;
+        try
+        {
+            problem = await response.Content.ReadFromJsonAsync<ProblemDetailsLike>();
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or NotSupportedException)
+        {
+            // erro sem corpo JSON (ex.: 401 vazio): cai na mensagem genérica abaixo.
+        }
+
+        throw new ApiException(problem?.Title ?? $"Erro inesperado ({(int)response.StatusCode}).", (int)response.StatusCode);
     }
 }

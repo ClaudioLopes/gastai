@@ -1,6 +1,7 @@
 @page "/"
 @attribute [Authorize]
 @inject ApiClient Api
+@inject FilaOffline Fila
 
 <PageTitle>Lançar</PageTitle>
 
@@ -152,6 +153,10 @@
             aConfirmar = await Api.GetLancamentosAConfirmarAsync();
             categoriasGasto = aConfirmar.Count == 0 ? [] : await Api.GetCategoriasAsync(TipoLancamento.Gasto);
         }
+        catch (SemConexaoException)
+        {
+            // Offline: a lista de compras a confirmar simplesmente não aparece; o formulário segue funcionando.
+        }
         catch (ApiException ex)
         {
             mensagemErro = ex.Message;
@@ -202,6 +207,22 @@
         }
     }
 
+    /// <summary>Sem conexão: o lançamento fica guardado no aparelho e é enviado sozinho quando a internet voltar.</summary>
+    private Task GuardarOfflineAsync(bool guardado, decimal valor)
+    {
+        if (!guardado)
+        {
+            mensagemErro = "Sem conexão e não foi possível guardar o lançamento neste aparelho. Tente de novo quando a internet voltar.";
+            return Task.CompletedTask;
+        }
+
+        mensagemSucesso = $"Sem conexão: {Formatacao.Moeda(valor)} guardado neste aparelho. Será enviado automaticamente quando a internet voltar (alertas de orçamento só aparecem depois do envio).";
+        valorTexto = string.Empty;
+        descricao = string.Empty;
+        parcelado = false;
+        return Task.CompletedTask;
+    }
+
     private async Task MudarTipoAsync(TipoLancamento novoTipo)
     {
         tipo = novoTipo;
@@ -214,7 +235,15 @@
 
     private async Task CarregarCategoriasAsync()
     {
-        categorias = await Api.GetCategoriasAsync(tipo);
+        try
+        {
+            categorias = await Api.GetCategoriasAsync(tipo);
+        }
+        catch (ApiException ex)
+        {
+            categorias = [];
+            mensagemErro = ex.Message;
+        }
     }
 
     private async Task SalvarAsync()
@@ -249,9 +278,20 @@
         {
             if (tipo == TipoLancamento.Gasto)
             {
-                var resultado = await Api.RegistrarGastoAsync(new CriarGastoRequest(
+                var pedido = new CriarGastoRequest(
                     valor.Value, data, descricao, categoriaId.Value, formaPagamento, null,
-                    estaParcelando ? totalParcelas : null));
+                    estaParcelando ? totalParcelas : null);
+
+                RegistrarGastoResultDto? resultado;
+                try
+                {
+                    resultado = await Api.RegistrarGastoAsync(pedido);
+                }
+                catch (SemConexaoException)
+                {
+                    await GuardarOfflineAsync(await Fila.EnfileirarGastoAsync(pedido), valor.Value);
+                    return;
+                }
 
                 mensagemSucesso = resultado is { TotalParcelasGeradas: > 1 }
                     ? $"Compra parcelada em {resultado.TotalParcelasGeradas}x lançada (1ª parcela de {Formatacao.Moeda(resultado.Lancamento.Valor)})."
@@ -260,8 +300,18 @@
             }
             else
             {
-                await Api.RegistrarReceitaAsync(new CriarReceitaRequest(
-                    valor.Value, data, descricao, categoriaId.Value, null));
+                var pedido = new CriarReceitaRequest(valor.Value, data, descricao, categoriaId.Value, null);
+
+                try
+                {
+                    await Api.RegistrarReceitaAsync(pedido);
+                }
+                catch (SemConexaoException)
+                {
+                    await GuardarOfflineAsync(await Fila.EnfileirarReceitaAsync(pedido), valor.Value);
+                    return;
+                }
+
                 mensagemSucesso = $"Receita de {Formatacao.Moeda(valor.Value)} lançada.";
             }
 

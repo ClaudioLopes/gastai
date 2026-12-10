@@ -16,6 +16,10 @@ public class OrcamentoService(
 {
     private static readonly CultureInfo PtBr = CultureInfo.GetCultureInfo("pt-BR");
 
+    private const int MesesDeHistorico = 3;
+    private const decimal MargemDeSegurancaSugestao = 0.10m;
+    private const decimal PassoArredondamentoSugestao = 10m;
+
     public async Task<List<OrcamentoMensalDto>> ListarAsync(int ano, int mes, CancellationToken ct = default)
     {
         var mesReferencia = new DateOnly(ano, mes, 1);
@@ -27,6 +31,41 @@ public class OrcamentoService(
             .OrderBy(o => o.CategoriaId is null ? 0 : 1)
             .ThenBy(o => o.CategoriaNome)
             .ToList();
+    }
+
+    public async Task<List<SugestaoLimiteDto>> SugerirAsync(int ano, int mes, CancellationToken ct = default)
+    {
+        var mesReferencia = new DateOnly(ano, mes, 1);
+        var doPeriodo = await lancamentos.GetByPeriodoAsync(
+            mesReferencia.AddMonths(-MesesDeHistorico), mesReferencia, ct);
+
+        var gastos = doPeriodo.Where(l => l.Tipo == TipoLancamento.Gasto).ToList();
+
+        var mesesComGasto = gastos
+            .Select(l => (l.Data.Year, l.Data.Month))
+            .Distinct()
+            .Count();
+
+        if (mesesComGasto == 0)
+            return [];
+
+        var sugestoes = gastos
+            .GroupBy(l => l.Categoria!)
+            .Select(g => Sugerir(g.Key.Id, g.Key.Nome, g.Sum(l => l.Valor), mesesComGasto))
+            .OrderByDescending(s => s.MediaMensal)
+            .ToList();
+
+        sugestoes.Insert(0, Sugerir(null, "Geral", gastos.Sum(l => l.Valor), mesesComGasto));
+        return sugestoes;
+    }
+
+    private static SugestaoLimiteDto Sugerir(int? categoriaId, string nome, decimal total, int meses)
+    {
+        var media = Math.Round(total / meses, 2);
+        var comMargem = media * (1 + MargemDeSegurancaSugestao);
+        var arredondado = Math.Ceiling(comMargem / PassoArredondamentoSugestao) * PassoArredondamentoSugestao;
+
+        return new SugestaoLimiteDto(categoriaId, nome, media, arredondado, meses);
     }
 
     public async Task<OrcamentoMensalDto> DefinirAsync(DefinirOrcamentoRequest request, CancellationToken ct = default)

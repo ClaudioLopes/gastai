@@ -17,6 +17,7 @@ public static class DependencyInjection
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IRelatorioMensalService, RelatorioMensalService>();
         services.AddScoped<IGastosRecorrentesService, GastosRecorrentesService>();
+        services.AddScoped<IEvolucaoService, EvolucaoService>();
         services.AddScoped<IOrcamentoService, OrcamentoService>();
 
         return services;

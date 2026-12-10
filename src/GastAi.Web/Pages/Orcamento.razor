@@ -34,6 +34,13 @@ else
                 <span class="orcamento-valor-info">@Formatacao.Moeda(geral.ValorGasto) de @Formatacao.Moeda(geral.ValorLimite) (@geral.PercentualConsumido%)</span>
             </div>
         }
+        @if (SugestaoPara(null, geral) is { } sugestaoGeral)
+        {
+            <div class="sugestao">
+                <span>@TextoSugestao(sugestaoGeral)</span>
+                <button type="button" class="btn-link" @onclick="() => UsarSugestao(ChaveGeral, sugestaoGeral)">Usar</button>
+            </div>
+        }
         <div class="orcamento-input-row">
             <input type="text" inputmode="decimal" @bind="valores[ChaveGeral]" @bind:event="oninput" placeholder="Sem limite" />
             <button class="btn-primary btn-inline" @onclick="() => SalvarAsync(null)">Salvar</button>
@@ -64,6 +71,13 @@ else
                         <span class="orcamento-valor-info">@Formatacao.Moeda(orcamentoCategoria.ValorGasto) de @Formatacao.Moeda(orcamentoCategoria.ValorLimite) (@orcamentoCategoria.PercentualConsumido%)</span>
                     </div>
                 }
+                @if (SugestaoPara(categoria.Id, orcamentoCategoria) is { } sugestaoCategoria)
+                {
+                    <div class="sugestao">
+                        <span>@TextoSugestao(sugestaoCategoria)</span>
+                        <button type="button" class="btn-link" @onclick="() => UsarSugestao(categoria.Id, sugestaoCategoria)">Usar</button>
+                    </div>
+                }
                 <div class="orcamento-input-row">
                     <input type="text" inputmode="decimal" @bind="valores[categoria.Id]" @bind:event="oninput" placeholder="Sem limite" />
                     <button class="btn-primary btn-inline" @onclick="() => SalvarAsync(categoria.Id)">Salvar</button>
@@ -83,6 +97,7 @@ else
 
     private int ano;
     private int mes;
+    private List<SugestaoLimiteDto> sugestoes = [];
     private List<CategoriaDto> categoriasGasto = [];
     private List<OrcamentoMensalDto> orcamentos = [];
     private Dictionary<int, string> valores = new();
@@ -105,6 +120,7 @@ else
         {
             categoriasGasto = await Api.GetCategoriasAsync(TipoLancamento.Gasto);
             orcamentos = await Api.GetOrcamentosAsync(ano, mes);
+            sugestoes = await Api.GetSugestoesLimiteAsync(ano, mes);
 
             valores = new Dictionary<int, string> { [ChaveGeral] = Formatacao.ParaEdicao(OrcamentoDe(null)?.ValorLimite) };
             foreach (var categoria in categoriasGasto)
@@ -121,6 +137,25 @@ else
     }
 
     private OrcamentoMensalDto? OrcamentoDe(int? categoriaId) => orcamentos.FirstOrDefault(o => o.CategoriaId == categoriaId);
+
+    /// <summary>A sugestão só é oferecida se há histórico e o limite atual ainda não é o sugerido.</summary>
+    private SugestaoLimiteDto? SugestaoPara(int? categoriaId, OrcamentoMensalDto? atual)
+    {
+        var sugestao = sugestoes.FirstOrDefault(s => s.CategoriaId == categoriaId);
+        return sugestao is null || atual?.ValorLimite == sugestao.ValorSugerido ? null : sugestao;
+    }
+
+    private static string TextoSugestao(SugestaoLimiteDto sugestao)
+    {
+        var periodo = sugestao.MesesConsiderados == 1
+            ? "no último mês com gastos"
+            : $"nos últimos {sugestao.MesesConsiderados} meses";
+
+        return $"Sugerido: {Formatacao.Moeda(sugestao.ValorSugerido)} (média de {Formatacao.Moeda(sugestao.MediaMensal)} {periodo} + 10%)";
+    }
+
+    private void UsarSugestao(int chave, SugestaoLimiteDto sugestao)
+        => valores[chave] = Formatacao.ParaEdicao(sugestao.ValorSugerido);
 
     private Task MesAnteriorAsync()
     {

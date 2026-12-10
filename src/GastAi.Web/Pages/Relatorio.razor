@@ -1,19 +1,26 @@
 @page "/relatorio"
 @attribute [Authorize]
 @inject ApiClient Api
+@inject IJSRuntime JS
 
 <PageTitle>Relatório mensal</PageTitle>
 
 <div class="month-picker">
-    <button class="btn-link" @onclick="MesAnteriorAsync">‹ Anterior</button>
+    <button class="btn-link no-print" @onclick="MesAnteriorAsync">‹ Anterior</button>
     <span class="month-picker__label">@NomeMes(mes) @ano</span>
-    <button class="btn-link" @onclick="ProximoMesAsync">Próximo ›</button>
+    <button class="btn-link no-print" @onclick="ProximoMesAsync">Próximo ›</button>
 </div>
 
 @if (mensagemErro is not null)
 {
     <p class="alert-error">@mensagemErro</p>
 }
+
+<div class="exportar no-print">
+    <span>Exportar este mês:</span>
+    <a class="btn-link" href="api/relatorios/mensal/exportar?ano=@ano&mes=@mes" download="GastAi-@(ano)-@(mes.ToString("00")).xlsx">Excel</a>
+    <button type="button" class="btn-link" @onclick="ImprimirAsync">PDF</button>
+</div>
 
 @if (carregando)
 {
@@ -46,6 +53,55 @@ else if (relatorio is not null)
             <p>Receitas: @Formatacao.Percentual(relatorio.ComparacaoMesAnterior.VariacaoPercentualReceitas) em relação a @Formatacao.Moeda(relatorio.ComparacaoMesAnterior.TotalReceitasMesAnterior)</p>
         </div>
     }
+
+    <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.6rem;">
+            <strong>Evolução</strong>
+            <div class="segmentado">
+                <button class="@(mesesEvolucao == 6 ? "ativo" : "")" @onclick="() => MudarPeriodoEvolucaoAsync(6)">6 meses</button>
+                <button class="@(mesesEvolucao == 12 ? "ativo" : "")" @onclick="() => MudarPeriodoEvolucaoAsync(12)">12 meses</button>
+            </div>
+        </div>
+
+        @if (evolucao.Any(e => e.TotalReceitas > 0 || e.TotalGastos > 0))
+        {
+            var maximoEvolucao = evolucao.Max(e => Math.Max(e.TotalReceitas, e.TotalGastos));
+            <div class="evolucao">
+                @foreach (var ponto in evolucao)
+                {
+                    var atual = ponto.Ano == ano && ponto.Mes == mes;
+                    <div class="evolucao__coluna @(atual ? "evolucao__coluna--atual" : "")"
+                         title="@NomeMesCurto(ponto.Mes)/@ponto.Ano — Receitas: @Formatacao.Moeda(ponto.TotalReceitas) · Gastos: @Formatacao.Moeda(ponto.TotalGastos) · Saldo: @Formatacao.Moeda(ponto.Saldo)">
+                        <div class="evolucao__barras">
+                            <div class="evolucao__barra evolucao__barra--receita" style="height:@AlturaEvolucao(ponto.TotalReceitas, maximoEvolucao)%"></div>
+                            <div class="evolucao__barra evolucao__barra--gasto" style="height:@AlturaEvolucao(ponto.TotalGastos, maximoEvolucao)%"></div>
+                        </div>
+                        <span class="evolucao__mes">@NomeMesCurto(ponto.Mes)</span>
+                    </div>
+                }
+            </div>
+            <div class="evolucao__legenda">
+                <span><i class="evolucao__ponto evolucao__barra--receita"></i> Receitas</span>
+                <span><i class="evolucao__ponto evolucao__barra--gasto"></i> Gastos</span>
+            </div>
+
+            // Meses sem nenhum lançamento (ex.: antes de começar a usar o app) não entram nas médias.
+            var mesesComMovimento = evolucao.Where(e => e.TotalGastos > 0 || e.TotalReceitas > 0).ToList();
+            @if (mesesComMovimento.Count > 0)
+            {
+                var mediaGastos = mesesComMovimento.Average(e => e.TotalGastos);
+                var mediaSaldo = mesesComMovimento.Average(e => e.Saldo);
+                <p class="evolucao__resumo">
+                    Gasto médio: <strong>@Formatacao.Moeda(mediaGastos)</strong> por mês.
+                    Saldo médio: <strong style="color: @(mediaSaldo >= 0 ? "var(--color-primary-dark)" : "var(--color-danger)")">@Formatacao.Moeda(mediaSaldo)</strong>.
+                </p>
+            }
+        }
+        else
+        {
+            <p>Ainda não há lançamentos neste período.</p>
+        }
+    </div>
 
     <div class="card">
         <strong>Gasto por categoria</strong>
@@ -205,6 +261,8 @@ else if (relatorio is not null)
     private RelatorioMensalDto? relatorio;
     private List<LancamentoDto> lancamentos = [];
     private List<GastoRecorrenteDto> recorrentes = [];
+    private List<EvolucaoMensalDto> evolucao = [];
+    private int mesesEvolucao = 6;
     private bool carregando;
     private string? mensagemErro;
     private int? categoriaExpandida;
@@ -229,6 +287,7 @@ else if (relatorio is not null)
             relatorio = await Api.GetRelatorioMensalAsync(ano, mes);
             lancamentos = await Api.GetLancamentosAsync(ano, mes);
             recorrentes = await Api.GetGastosRecorrentesAsync(ano, mes);
+            evolucao = await Api.GetEvolucaoAsync(ano, mes, mesesEvolucao);
         }
         catch (ApiException ex)
         {
@@ -239,6 +298,30 @@ else if (relatorio is not null)
             carregando = false;
         }
     }
+
+    /// <summary>Abre o diálogo de impressão do navegador, de onde se escolhe "Salvar como PDF" (o CSS de impressão limpa a página).</summary>
+    private async Task ImprimirAsync()
+    {
+        categoriaExpandida = null;
+        await JS.InvokeVoidAsync("print");
+    }
+
+    private async Task MudarPeriodoEvolucaoAsync(int meses)
+    {
+        mesesEvolucao = meses;
+        try
+        {
+            evolucao = await Api.GetEvolucaoAsync(ano, mes, mesesEvolucao);
+        }
+        catch (ApiException ex)
+        {
+            mensagemErro = ex.Message;
+        }
+    }
+
+    /// <summary>Altura em %, com piso de 2% para o mês com valor aparecer como um traço, e 0 só quando é zero.</summary>
+    private static int AlturaEvolucao(decimal valor, decimal maximo)
+        => valor <= 0 || maximo <= 0 ? 0 : Math.Max(2, (int)Math.Round(valor / maximo * 100));
 
     private Task MesAnteriorAsync()
     {

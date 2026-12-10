@@ -1,4 +1,6 @@
 using GastAi.Application.Abstractions;
+using GastAi.Application.Relatorios;
+using GastAi.Infrastructure.Exportacao;
 using GastAi.Infrastructure.Persistence;
 using GastAi.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -25,6 +27,7 @@ public static class DependencyInjection
         services.AddScoped<ILancamentoRepository, LancamentoRepository>();
         services.AddScoped<IOrcamentoRepository, OrcamentoRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddSingleton<IRelatorioExcelExporter, RelatorioExcelExporter>();
 
         return services;
     }

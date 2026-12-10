@@ -13,6 +13,11 @@ public class OrcamentosController(IOrcamentoService orcamentoService) : Controll
         [FromQuery] int ano, [FromQuery] int mes, CancellationToken ct)
         => Ok(await orcamentoService.ListarAsync(ano, mes, ct));
 
+    [HttpGet("sugestoes")]
+    public async Task<ActionResult<List<SugestaoLimiteDto>>> Sugerir(
+        [FromQuery] int ano, [FromQuery] int mes, CancellationToken ct)
+        => Ok(await orcamentoService.SugerirAsync(ano, mes, ct));
+
     [HttpPut]
     public async Task<ActionResult<OrcamentoMensalDto>> Definir(DefinirOrcamentoRequest request, CancellationToken ct)
         => Ok(await orcamentoService.DefinirAsync(request, ct));

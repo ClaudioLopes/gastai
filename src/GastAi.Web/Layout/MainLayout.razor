@@ -1,5 +1,8 @@
 @inherits LayoutComponentBase
+@implements IAsyncDisposable
 @inject ApiClient Api
+@inject FilaOffline Fila
+@inject IJSRuntime JS
 @inject CustomAuthenticationStateProvider AuthStateProvider
 @inject NavigationManager Navigation
 
@@ -10,6 +13,22 @@
     </header>
 
     <main class="app-content">
+        @if (pendentes > 0)
+        {
+            <div class="offline-aviso">
+                <span>⏳ @(pendentes == 1 ? "1 lançamento aguardando conexão" : $"{pendentes} lançamentos aguardando conexão")</span>
+                <button type="button" class="btn-link" disabled="@enviando" @onclick="SincronizarAsync">@(enviando ? "Enviando..." : "Enviar agora")</button>
+            </div>
+        }
+
+        @if (avisoSincronizacao is not null)
+        {
+            <div class="offline-aviso offline-aviso--ok">
+                <span>@avisoSincronizacao</span>
+                <button type="button" class="btn-link" title="Fechar" @onclick="() => avisoSincronizacao = null">✕</button>
+            </div>
+        }
+
         @Body
     </main>
 
@@ -34,10 +53,104 @@
 </div>
 
 @code {
+    private int pendentes;
+    private bool enviando;
+    private string? avisoSincronizacao;
+    private DotNetObjectReference<MainLayout>? referencia;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        referencia = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("gastaiConexao.registrar", referencia);
+        Fila.Alterada += AoAlterarFila;
+
+        await SincronizarAsync();
+    }
+
+    /// <summary>Chamado pelo navegador quando a conexão volta (evento "online").</summary>
+    [JSInvokable]
+    public Task AoVoltarOnline() => InvokeAsync(SincronizarAsync);
+
+    private async void AoAlterarFila()
+    {
+        await InvokeAsync(async () =>
+        {
+            pendentes = await Fila.ContarAsync();
+            StateHasChanged();
+        });
+    }
+
+    private async Task SincronizarAsync()
+    {
+        pendentes = await Fila.ContarAsync();
+        if (pendentes == 0)
+        {
+            StateHasChanged();
+            return;
+        }
+
+        enviando = true;
+        StateHasChanged();
+
+        try
+        {
+            var resultado = await Fila.SincronizarAsync();
+            pendentes = resultado.Restantes;
+            avisoSincronizacao = MontarAviso(resultado);
+        }
+        finally
+        {
+            enviando = false;
+            StateHasChanged();
+        }
+    }
+
+    private static string? MontarAviso(ResultadoSincronizacao resultado)
+    {
+        var partes = new List<string>();
+
+        if (resultado.Enviados > 0)
+            partes.Add(resultado.Enviados == 1
+                ? "✓ 1 lançamento guardado offline foi enviado."
+                : $"✓ {resultado.Enviados} lançamentos guardados offline foram enviados.");
+
+        if (resultado.Rejeitados.Count > 0)
+            partes.Add($"Não foi possível enviar: {string.Join("; ", resultado.Rejeitados)}");
+
+        return partes.Count == 0 ? null : string.Join(" ", partes);
+    }
+
     private async Task SairAsync()
     {
-        await Api.LogoutAsync();
+        try
+        {
+            await Api.LogoutAsync();
+        }
+        catch (ApiException ex)
+        {
+            // Sem internet o servidor não recebe o logout; melhor avisar do que fingir que saiu.
+            avisoSincronizacao = $"Não foi possível sair agora: {ex.Message}";
+            return;
+        }
+
         AuthStateProvider.NotificarMudancaDeEstado();
         Navigation.NavigateTo("/login", forceLoad: false);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Fila.Alterada -= AoAlterarFila;
+        referencia?.Dispose();
+
+        try
+        {
+            await JS.InvokeVoidAsync("gastaiConexao.cancelar");
+        }
+        catch (JSDisconnectedException)
+        {
+        }
     }
 }
